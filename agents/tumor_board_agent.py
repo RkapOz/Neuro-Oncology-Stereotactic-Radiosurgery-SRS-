@@ -79,11 +79,29 @@ class TumorBoardSynthesizerAgent:
     def __init__(
         self,
         api_key: Optional[str] = None,
-        model_name: str = "gemini-3.1-pro-preview",
+        model_name: str = "gemini-3.8-flash",
     ):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY", "")
         self.model_name = model_name
         self.client = genai.Client(api_key=self.api_key) if self.api_key else None
+
+    def _discover_active_gemini_models(self) -> List[str]:
+        """Mencari model teks Gemini yang aktif pada akun jika model statis mengembalikan 404."""
+        if not self.client:
+            return []
+        discovered: List[str] = []
+        excluded_keywords = ("embedding", "imagen", "veo", "tts", "audio", "robotics", "gemma")
+        try:
+            for m in self.client.models.list():
+                raw_name = getattr(m, "name", "") or ""
+                short_name = raw_name.replace("models/", "")
+                if "gemini" in short_name.lower() and not any(
+                    kw in short_name.lower() for kw in excluded_keywords
+                ):
+                    discovered.append(short_name)
+        except Exception:
+            pass
+        return discovered
 
     def generate_report(self, payload: TumorBoardPayload) -> TumorBoardReport:
         if not self.client:
@@ -95,13 +113,20 @@ class TumorBoardSynthesizerAgent:
             f"{payload.model_dump_json(indent=2)}"
         )
 
-        # Urutan prioritas model: model pilihan user -> cadangan aktif
         candidate_models = list(
-            dict.fromkeys([self.model_name, "gemini-3.1-pro-preview", "gemini-2.5-flash"])
+            dict.fromkeys([self.model_name, "gemini-3.8-flash", "gemini-3.1-pro-preview"])
         )
-        last_error = None
+        error_log: List[str] = []
+        tried_models = set()
 
-        for target_model in candidate_models:
+        idx = 0
+        while idx < len(candidate_models):
+            target_model = candidate_models[idx]
+            idx += 1
+            if target_model in tried_models:
+                continue
+            tried_models.add(target_model)
+
             try:
                 response = self.client.models.generate_content(
                     model=target_model,
@@ -115,15 +140,21 @@ class TumorBoardSynthesizerAgent:
                 )
                 return TumorBoardReport.model_validate_json(response.text)
             except Exception as exc:
-                last_error = exc
-                # Jika 404 (model deprecated), lanjut coba model berikutnya dalam daftar
-                if "404" in str(exc) or "NOT_FOUND" in str(exc):
+                err_str = str(exc)
+                error_log.append(f"{target_model}: {err_str}")
+                if "404" in err_str or "NOT_FOUND" in err_str:
+                    # Jika seluruh daftar awal 404, tambahkan model aktif dari API secara dinamis
+                    if idx >= len(candidate_models):
+                        for active_m in self._discover_active_gemini_models():
+                            if active_m not in tried_models:
+                                candidate_models.append(active_m)
+                                break
                     continue
                 break
 
         fallback = self._offline_fallback_report(payload)
         fallback.executive_summary += (
-            f" [Catatan: Fallback lokal aktif karena gangguan API: {last_error}]"
+            f" [Catatan: Fallback lokal aktif karena gangguan API: {' | '.join(error_log)}]"
         )
         return fallback
     def _offline_fallback_report(self, payload: TumorBoardPayload) -> TumorBoardReport:
