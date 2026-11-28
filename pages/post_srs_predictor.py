@@ -9,6 +9,7 @@ import streamlit as st
 from core.ml_trainer import MODEL_PATH, train_and_evaluate_pipeline
 from core.synthetic_srs_cohort import CLASS_NAMES, FEATURE_COLUMNS, _compute_bed_lqc
 from core.clinical_evaluation import build_calibration_and_dca_figures
+from core.pdf_report_exporter import generate_tumor_board_pdf
 
 st.set_page_config(page_title="Post-SRS Radionecrosis vs Recurrence", layout="wide")
 st.title("Post-SRS Surveillance Predictor: Radionekrosis vs. Rekurensi Tumor")
@@ -343,3 +344,55 @@ with tab_dca:
         "Kraniotomi / Biopsi Tidak Perlu Dihindari",
         f"{max(0.0, closest_row['interventions_avoided_per_100']):.1f} per 100 pasien",
     )
+# Siapkan daftar kontributor SHAP gabungan (kelas RN & TR)
+combined_shap_drivers = [
+    {
+        "clinical_label": item.clinical_label,
+        "patient_value": item.patient_value,
+        "target_class": "Radionekrosis",
+        "shap_value": item.shap_value,
+        "impact_direction": item.impact_direction,
+    }
+    for item in top5_rn[:3]
+] + [
+    {
+        "clinical_label": item.clinical_label,
+        "patient_value": item.patient_value,
+        "target_class": "Rekurensi Tumor",
+        "shap_value": item.shap_value,
+        "impact_direction": item.impact_direction,
+    }
+    for item in top5_tr[:3]
+]
+
+pdf_bytes = generate_tumor_board_pdf(
+    case_id=f"SRS-{datetime.now().strftime('%Y%m%d-%H%M')}",
+    dosimetry_summary={
+        "histology_label": hist_label,
+        "regimen": f"{fractions} fx x {dose_fx:.1f} Gy",
+        "gtv_volume_cc": gtv_vol,
+        "bed_tumor_gy": round(bed_val, 2),
+        "eqd2_tumor_gy": round(eqd2_val, 2),
+        "v12_equiv_cc": v12_cc,
+        "months_post_srs": months_post,
+        "rcbv_ratio": rcbv,
+        "pet_tbr_ratio": pet_tbr,
+        "adc_ratio": adc,
+    },
+    oar_rows=[],  # Isi dari sim_result["oars"] atau hasil DICOM RT-DVH bila tersedia
+    dvh_series=st.session_state.get("latest_dvh_series", []),
+    xgb_probabilities={
+        "controlled_pct": float(p_ctrl),
+        "radionecrosis_pct": float(p_rn),
+        "recurrence_pct": float(p_tr),
+    },
+    top_shap_drivers=combined_shap_drivers,
+    tumor_board_report=report,
+)
+
+st.download_button(
+    label="Unduh Laporan PDF Siap Cetak (.pdf)",
+    data=pdf_bytes,
+    file_name="neuro_srs_tumor_board_report.pdf",
+    mime="application/pdf",
+)
