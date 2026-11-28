@@ -1,0 +1,33 @@
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+exclude = [
+    ".git",
+    ".venv",
+    "__pycache__",
+    "artifacts",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes (unused imports/variables)
+    "I",   # isort (import sorting)
+    "B",   # flake8-bugbear (common bugs)
+    "N",   # pep8-naming
+    "UP",  # pyupgrade
+]
+ignore = [
+    "E501",  # Panjang baris ditangani oleh formatter
+    "N803",  # Mengizinkan nama argumen huruf kapital (mis. X_train, BED)
+    "N806",  # Mengizinkan nama variabel matriks/biofisika huruf kapital (X, BED, EQD2)
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["core", "agents"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-v --tb=short"
