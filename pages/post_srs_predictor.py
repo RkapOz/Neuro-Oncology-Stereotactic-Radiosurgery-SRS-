@@ -61,6 +61,134 @@ with st.sidebar:
     rcbv = st.slider("DSC-MRI rCBV Ratio", 0.5, 4.5, 1.25, 0.05)
     pet_tbr = st.slider("FET / FDOPA-PET TBR Ratio", 0.8, 4.5, 1.50, 0.05)
     adc = st.slider("DWI ADC Ratio", 0.5, 2.2, 1.42, 0.02)
+A
+# --- TAMBAHAN PADA SIDEBAR: KONFIGURASI GEMINI API ---
+with st.sidebar:
+    st.divider()
+    st.header("Konfigurasi Gemini Tumor Board")
+    gemini_key = st.text_input(
+        "Google Gemini API Key",
+        type="password",
+        help="Kosongkan untuk menjalankan mode simulasi offline deterministik.",
+    )
+    gemini_model = st.selectbox(
+        "Model Gemini",
+        ["gemini-2.5-flash", "gemini-2.5-pro"],
+        index=0,
+    )
+
+# --- BAGIAN UTAMA: GENERATOR NARASI TUMOR BOARD ---
+from agents.tumor_board_agent import (
+    TumorBoardSynthesizerAgent,
+    extract_top_k_shap,
+)
+from agents.tumor_board_schema import TumorBoardPayload
+
+st.divider()
+st.subheader("Sintesis Rekomendasi Klinis: Neuro-Oncology Tumor Board")
+
+if st.button("Susun Rekomendasi Tumor Board (Gemini AI)", type="primary"):
+    top5_rn = extract_top_k_shap(shap_patient, patient_df, class_idx=1, top_k=5)
+    top5_tr = extract_top_k_shap(shap_patient, patient_df, class_idx=2, top_k=5)
+
+    tb_payload = TumorBoardPayload(
+        histology_label=hist_label,
+        gtv_volume_cc=gtv_vol,
+        fractions=fractions,
+        dose_per_fx_gy=dose_fx,
+        bed_tumor_gy=round(bed_val, 2),
+        eqd2_tumor_gy=round(eqd2_val, 2),
+        v12_equiv_cc=v12_cc,
+        months_post_srs=months_post,
+        prob_controlled_pct=round(float(p_ctrl), 1),
+        prob_radionecrosis_pct=round(float(p_rn), 1),
+        prob_recurrence_pct=round(float(p_tr), 1),
+        top5_shap_radionecrosis=top5_rn,
+        top5_shap_recurrence=top5_tr,
+    )
+
+    with st.spinner("Mensintesis probabilitas XGBoost dan kontribusi SHAP..."):
+        agent = TumorBoardSynthesizerAgent(
+            api_key=gemini_key.strip() or None,
+            model_name=gemini_model,
+        )
+        report = agent.generate_report(tb_payload)
+
+    # Tampilkan Hasil Terstruktur
+    st.markdown(f"#### Kesan Utama: `{report.primary_impression}`")
+    st.caption(f"Tingkat Kepastian Diagnostik: **{report.diagnostic_certainty_tier}**")
+    st.info(report.executive_summary)
+
+    with st.expander("Analisis Mekanistik Top-5 Fitur SHAP", expanded=True):
+        st.write(report.shap_mechanistic_synthesis)
+        c_shap1, c_shap2 = st.columns(2)
+        with c_shap1:
+            st.markdown("**Top-5 Pendorong Radionekrosis (Kelas 1):**")
+            for item in top5_rn:
+                st.write(
+                    f"- **{item.clinical_label}** (`{item.patient_value}`): "
+                    f"SHAP `{item.shap_value:+.4f}` ({item.impact_direction})"
+                )
+        with c_shap2:
+            st.markdown("**Top-5 Pendorong Rekurensi Tumor (Kelas 2):**")
+            for item in top5_tr:
+                st.write(
+                    f"- **{item.clinical_label}** (`{item.patient_value}`): "
+                    f"SHAP `{item.shap_value:+.4f}` ({item.impact_direction})"
+                )
+
+    col_ns, col_ro, col_mo = st.columns(3)
+    with col_ns:
+        st.markdown("**Pertimbangan Bedah Saraf**")
+        for point in report.neurosurgery_considerations:
+            st.write(f"- {point}")
+    with col_ro:
+        st.markdown("**Pertimbangan Onkologi Radiasi**")
+        for point in report.radiation_oncology_considerations:
+            st.write(f"- {point}")
+    with col_mo:
+        st.markdown("**Tata Laksana Neuro-Onkologi**")
+        for point in report.medical_neurooncology_plan:
+            st.write(f"- {point}")
+
+    st.markdown("**Rekomendasi Pemeriksaan Penunjang Lanjutan:**")
+    for w in report.recommended_next_workup:
+        st.write(f"- {w}")
+
+    st.warning(report.human_in_the_loop_notice)
+
+    # Format Ekspor Markdown untuk Dokumentasi Rapat Klinis
+    md_export = f"""# Resume Simulasi Neuro-Oncology Tumor Board
+**Kesan Utama:** {report.primary_impression} ({report.diagnostic_certainty_tier})
+
+## Ringkasan Eksekutif
+{report.executive_summary}
+
+## Sintesis Mekanistik SHAP
+{report.shap_mechanistic_synthesis}
+
+## Rencana Multidisiplin
+### Bedah Saraf
+{chr(10).join(f"- {x}" for x in report.neurosurgery_considerations)}
+
+### Onkologi Radiasi
+{chr(10).join(f"- {x}" for x in report.radiation_oncology_considerations)}
+
+### Neuro-Onkologi Medik
+{chr(10).join(f"- {x}" for x in report.medical_neurooncology_plan)}
+
+### Pemeriksaan Lanjutan
+{chr(10).join(f"- {x}" for x in report.recommended_next_workup)}
+
+---
+> *{report.human_in_the_loop_notice}*
+"""
+    st.download_button(
+        label="Unduh Resume Tumor Board (.md)",
+        data=md_export,
+        file_name="tumor_board_post_srs_note.md",
+        mime="text/markdown",
+    )
 
 # Kalkulasi turunan biofisika pasien saat ini
 bed_val = float(_compute_bed_lqc(np.array([fractions]), np.array([dose_fx]), np.array([ab_val]))[0])
