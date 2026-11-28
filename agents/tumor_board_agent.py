@@ -79,7 +79,7 @@ class TumorBoardSynthesizerAgent:
     def __init__(
         self,
         api_key: Optional[str] = None,
-        model_name: str = "gemini-2.5-flash",
+        model_name: str = "gemini-3.1-pro-preview",
     ):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY", "")
         self.model_name = model_name
@@ -95,23 +95,37 @@ class TumorBoardSynthesizerAgent:
             f"{payload.model_dump_json(indent=2)}"
         )
 
-        try:
-            response = self.client.models.generate_content(
-                model=self.model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=TUMOR_BOARD_SYSTEM_INSTRUCTION,
-                    temperature=0.2,
-                    response_mime_type="application/json",
-                    response_schema=TumorBoardReport,
-                ),
-            )
-            return TumorBoardReport.model_validate_json(response.text)
-        except Exception as exc:
-            fallback = self._offline_fallback_report(payload)
-            fallback.executive_summary += f" [Catatan: Fallback lokal aktif karena gangguan API: {exc}]"
-            return fallback
+        # Urutan prioritas model: model pilihan user -> cadangan aktif
+        candidate_models = list(
+            dict.fromkeys([self.model_name, "gemini-3.1-pro-preview", "gemini-2.5-flash"])
+        )
+        last_error = None
 
+        for target_model in candidate_models:
+            try:
+                response = self.client.models.generate_content(
+                    model=target_model,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction=TUMOR_BOARD_SYSTEM_INSTRUCTION,
+                        temperature=0.2,
+                        response_mime_type="application/json",
+                        response_schema=TumorBoardReport,
+                    ),
+                )
+                return TumorBoardReport.model_validate_json(response.text)
+            except Exception as exc:
+                last_error = exc
+                # Jika 404 (model deprecated), lanjut coba model berikutnya dalam daftar
+                if "404" in str(exc) or "NOT_FOUND" in str(exc):
+                    continue
+                break
+
+        fallback = self._offline_fallback_report(payload)
+        fallback.executive_summary += (
+            f" [Catatan: Fallback lokal aktif karena gangguan API: {last_error}]"
+        )
+        return fallback
     def _offline_fallback_report(self, payload: TumorBoardPayload) -> TumorBoardReport:
         """Generator deterministik jika GEMINI_API_KEY belum diisi atau sedang offline."""
         if payload.prob_radionecrosis_pct >= 55.0 and payload.prob_radionecrosis_pct > payload.prob_recurrence_pct:
