@@ -8,6 +8,7 @@ import streamlit as st
 
 from core.ml_trainer import MODEL_PATH, train_and_evaluate_pipeline
 from core.synthetic_srs_cohort import CLASS_NAMES, FEATURE_COLUMNS, _compute_bed_lqc
+from core.clinical_evaluation import build_calibration_and_dca_figures
 
 st.set_page_config(page_title="Post-SRS Radionecrosis vs Recurrence", layout="wide")
 st.title("Post-SRS Surveillance Predictor: Radionekrosis vs. Rekurensi Tumor")
@@ -279,3 +280,66 @@ global_class = st.radio(
 fig_glob, ax_glob = plt.subplots(figsize=(9, 5))
 shap.plots.beeswarm(shap_cohort[:, :, global_class], max_display=12, show=False)
 st.pyplot(plt.gcf(), clear_figure=True)
+
+st.divider()
+st.subheader("Validasi Kalibrasi Model & Decision Curve Analysis (DCA)")
+
+test_probs_cohort = model.predict_proba(X_test)
+fig_cal, fig_dca, eval_summary = build_calibration_and_dca_figures(
+    y_test=y_test, test_probs=test_probs_cohort
+)
+
+# Ringkasan Metrik Kalibrasi
+c1, c2, c3, c4 = st.columns(4)
+c1.metric(
+    "Radionekrosis Brier / ECE",
+    f"{eval_summary['cal_rn']['brier_score']} / {eval_summary['cal_rn']['ece']}",
+)
+c2.metric(
+    "Radionekrosis Cal. Slope",
+    f"{eval_summary['cal_rn']['calibration_slope']}",
+    help="Nilai mendekati 1.0 menunjukkan kalibrasi tanpa overfitting.",
+)
+c3.metric(
+    "Rekurensi Brier / ECE",
+    f"{eval_summary['cal_tr']['brier_score']} / {eval_summary['cal_tr']['ece']}",
+)
+c4.metric(
+    "Rekurensi Cal. Slope",
+    f"{eval_summary['cal_tr']['calibration_slope']}",
+    help="Nilai mendekati 1.0 menunjukkan kalibrasi tanpa overfitting.",
+)
+
+tab_cal, tab_dca = st.tabs(
+    ["1. Reliability Diagram (Kalibrasi)", "2. Decision Curve Analysis (Net Benefit)"]
+)
+
+with tab_cal:
+    st.plotly_chart(fig_cal, use_container_width=True)
+    st.caption(
+        "Garis yang berimpit dengan diagonal putus-putus menandakan bahwa prediksi risiko model "
+        "sesuai secara proporsional dengan kejadian patologis sebenarnya."
+    )
+
+with tab_dca:
+    st.plotly_chart(fig_dca, use_container_width=True)
+
+    # Simulator Interaktif Dampak Klinis pada Ambang Probabilitas Tertentu
+    selected_pt = st.slider(
+        "Simulasi Ambang Probabilitas Keputusan Bedah / Intervensi (pt):",
+        min_value=0.10,
+        max_value=0.75,
+        value=0.35,
+        step=0.05,
+        help="Contoh: pt = 0.35 berarti dokter bersedia melakukan reseksi/biopsi jika risiko rekurensi >= 35%.",
+    )
+    dca_tr_df = eval_summary["dca_tr"]
+    closest_row = dca_tr_df.iloc[(dca_tr_df["threshold"] - selected_pt).abs().argsort()[:1]].iloc[0]
+
+    col_nb1, col_nb2, col_nb3 = st.columns(3)
+    col_nb1.metric("Net Benefit Model (TR)", f"{closest_row['nb_model']:.3f}")
+    col_nb2.metric("Net Benefit Treat All", f"{closest_row['nb_all']:.3f}")
+    col_nb3.metric(
+        "Kraniotomi / Biopsi Tidak Perlu Dihindari",
+        f"{max(0.0, closest_row['interventions_avoided_per_100']):.1f} per 100 pasien",
+    )
