@@ -83,7 +83,7 @@ with st.sidebar:
     )
     gemini_model = st.selectbox(
         "Model Gemini",
-        ["gemini-3.1-pro-preview", "gemini-2.5-flash"],,
+        ["gemini-3.1-pro-preview", "gemini-2.5-flash"],
         index=0,
     )
 
