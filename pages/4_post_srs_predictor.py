@@ -74,7 +74,7 @@ with st.sidebar:
     pet_tbr = st.slider("FET / FDOPA-PET TBR Ratio", 0.8, 4.5, 1.50, 0.05)
     adc = st.slider("DWI ADC Ratio", 0.5, 2.2, default_adc, 0.02)
 
-    st.divider()
+st.divider()
     st.header("Konfigurasi Gemini Tumor Board")
     gemini_key = st.text_input(
         "Google Gemini API Key",
@@ -83,10 +83,17 @@ with st.sidebar:
     )
     gemini_model = st.selectbox(
         "Model Gemini",
-        ["gemini-3.8-flash", "gemini-3.1-pro-preview"],
+        ["gemini-3.8-flash", "gemini-3.8-flash-lite", "gemini-3.1-pro-preview"],
         index=0,
     )
-
+    if gemini_key and st.button("Cek Daftar Model Aktif API Key"):
+        probe_agent = TumorBoardSynthesizerAgent(api_key=gemini_key.strip())
+        active_list = probe_agent.discover_active_models()
+        if active_list:
+            st.success("Model aktif: " + ", ".join(active_list))
+        else:
+            st.warning("Tidak dapat mengambil daftar model (periksa API key).")
+            
 # --- 1. KALKULASI TURUNAN BIOFISIKA & PREDIKSI XGBOOST ---
 bed_val = float(_compute_bed_lqc(np.array([fractions]), np.array([dose_fx]), np.array([ab_val]))[0])
 eqd2_val = bed_val / (1.0 + (2.0 / ab_val))
